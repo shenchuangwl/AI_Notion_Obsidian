@@ -1,6 +1,6 @@
 # 运维指南（日常运行与维护）
 
-> 面向维护者和工作区所有者的日常运维汇总，内容整理自[操作手册](../usage/operations-manual.md) §3、§5、§7 与[部署 / 回退 Runbook](../development/developer-guide.md#dev-runbook)，并对照了 `tools/refresh.py` 等代码。逐步操作与本人审批流程以操作手册为准。下文命令默认在 WORK `/data120/Obsidian/notion-obsidian` 中执行。返回[文档索引](../README.md)。
+> 面向维护者和工作区所有者的日常运维汇总，内容整理自[操作手册](../usage/operations-manual.md) §3、§5、§7 与[部署 / 回退 Runbook](../development/developer-guide.md#dev-runbook)，并对照了 `tools/refresh.py` 等代码。逐步操作与本人审批流程以操作手册为准。下文命令默认在 WORK `/data120/Obsidian/notion-obsidian` 中执行，库为 `/data120/Obsidian/Godcreate`；这是默认布局，按 `config/site.json` 安装到其他位置时，换成你的 WORK 与 site.json 中的 `vault`（见[部署指南 §2](../deployment/deployment-guide.md#dep-2)）。返回[文档索引](../README.md)。
 
 **目录**
 
@@ -241,6 +241,7 @@ du -sh /data120/Obsidian/notion-obsidian/{snapshots,staging,state,blobs,backup,r
 - **编辑冻结。** 部署、工具版本回退或正式库本地还原前，维护者宣布编辑冻结：所有设备暂停编辑 Godcreate 笔记和对应的 Notion 页面，并退出 Obsidian。窗口内只有一位指定执行者操作 WORK，不另跑刷新、写回，不改配置，也不自行启动 timer。首轮验收通过、两个 timer 恢复后，维护者宣布冻结结束。
 - **部署 / 升级。** 必须按 Runbook D1–D5 执行：`tools/` 与 `state/export.db` 一起部署、一起回退。摘要见[部署指南 §12](../deployment/deployment-guide.md#dep-12)，完整命令见[开发者指南 §6.2](../development/developer-guide.md#dev-runbook)。
 - **回退。** 按 R1–R5 执行；回退不会撤销已写入 Notion 的内容，有写回计划时先用新版工具处理。
+- **修改站点配置 `config/site.json`（有这个文件的部署）。** 不要在刷新进行中修改：`refresh.py` 启动的每个子工具各自重新读取它，一轮中途改动会让前后步骤用到不同的设置。改前备份；改后必须仍写全 7 个必填键，并在 WORK 中运行[部署指南 §2.1](../deployment/deployment-guide.md#dep-2) 的检查命令，第一行应为 `site config: <文件> (sha256 …)`，无效时每一轮都会以 `site config error` 失败。改了 `teamspaces` 后立即手动采集一次侧栏（`python3 -I -B tools/capture_sidebar.py`）：在新的证据出现之前，旧证据是按旧名称生成的，每一轮都会在读取 Notion 之前以 `sidebar teamspaces differ from config/site.json` 停止。
 - **撤销一次本地发布。** 先预览：`python3 -I -B tools/rollback.py --run-id "$RUN" --vault /data120/Obsidian/Godcreate`，核对计划和跳过数；实际执行（加 `--apply`）没有本人确认提示，只能由所有者在无人并发修改的窗口执行，AI 不得运行。详见[操作手册 §7.2](../usage/operations-manual.md#sec-7-2)。
 - **运行部署脚本的 systemd 单元（部署单元）被停止或杀死后**，逐个核对两个 timer 的状态：
 
