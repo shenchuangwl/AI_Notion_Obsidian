@@ -11,6 +11,7 @@
 - [5. 演练与离线复现](#dev-rehearsal)
 - [6. 开发沙箱与部署 / 回退 Runbook（转写自 README-DEV.txt）](#dev-runbook)
 - [7. 常见开发任务的注意事项](#dev-tasks)
+- [8. 站点配置（site_config.py）](#dev-site-config)
 
 <a id="dev-layout"></a>
 ## 1. 仓库结构
@@ -18,19 +19,22 @@
 ```text
 AI_Notion_Obsidian/
 ├── README.md                     # 项目首页
+├── CHANGELOG.md                  # 变更记录
 ├── requirements.txt              # 运行与测试依赖
 ├── docs/                         # 全部文档（本目录）
-├── examples/                     # 配置、凭据、授权文件示例（占位符，无真实值）
+├── examples/                     # 站点配置、写回配置、凭据、授权文件示例（占位符，无真实值）
 ├── notion-migration/
 │   └── nmig/                     # 项目早期迁移工具包的内置副本（vendored，只导入、不修改）
 │       ├── client.py             #   NotionClient：重试、限速、分页
 │       ├── config.py             #   读取 NOTION_TARGET_TOKEN / NOTION_VERSION
 │       └── rest_inventory.py     #   可续跑的 SQLite 快照爬虫（快照库表结构的来源）
 └── notion-obsidian/
-    ├── deploy/                   # systemd 用户单元（service 模板 + 增量 / 全量两个 timer）
+    ├── deploy/                   # systemd 用户单元（service 模板 + 增量 / 全量两个 timer），
+    │                             # 另有供其他路径生成 service 用的 notion-obsidian-refresh@.service.in
     └── tools/                    # 全部工具，运行时 WORK = tools/ 的上级目录
         ├── refresh.py            # 入口：一轮 Notion → Obsidian 刷新（定时器调用）
         ├── writeback.py          # 入口：Obsidian → Notion 写回 CLI（预览 / 审批 / 回退）
+        ├── site_config.py        # 站点配置 config/site.json：工作区、团队协作区、侧栏采集、路径（只用标准库，见第 8 节）
         ├── capture_sidebar.py    # 通过 opencli 浏览器桥接只读抓取 Notion 侧栏顺序
         ├── snapshot.py           # 只读快照（基于 nmig.rest_inventory，附件按 sha256 落盘）
         ├── assets_fetch.py       # 快照后的附件补抓与重试
@@ -51,7 +55,7 @@ AI_Notion_Obsidian/
         ├── wb_state.py           # state/writeback.db 结构与迁移、state/base/ 存储
         ├── wb_config.py          # config/writeback.json 默认值、校验与有效模式
         ├── wb_locks.py           # state/<name>.lock 文件锁（refresh、writeback）
-        ├── wb_common.py          # 路径常量、原子写入、只读打开快照等公共函数
+        ├── wb_common.py          # 路径常量（PROD_VAULT / PROD_WORK 取自站点配置）、原子写入、只读打开快照等公共函数
         ├── wb_norm.py            # 导出与写回共用的规范化 JSON
         ├── readonly_client.py    # 只读 Notion 客户端（只允许 GET / search / query）
         ├── writeback_client.py   # 写回 Notion 客户端（Notion-Version 2026-03-11）
@@ -60,7 +64,7 @@ AI_Notion_Obsidian/
         └── tests/                # unittest 测试套件、fake_notion.py 与两个手动回归脚本
 ```
 
-运行时目录（`config/`、`state/`、`snapshots/`、`staging/`、`reports/`、`logs/`、`backup/`、`blobs/`、`approvals/`，以及 `evidence/`、`plugins/`、`rehearsal/`、`rollback/`）都在 WORK 下，已被 `.gitignore` 排除，**不得提交**。其中 `evidence/`（侧栏证据，含真实页面标题与 ID）、`rehearsal/`（库的完整副本）、`rollback/`（隔离的笔记）尤其敏感，提交前请用 `git status` 确认工作树里没有误加的文件。各目录的用途见[运维指南 §3](../operations/operations-guide.md#ops-files)。
+运行时目录（`config/`（含可选的站点配置 `site.json`）、`state/`、`snapshots/`、`staging/`、`reports/`、`logs/`、`backup/`、`blobs/`、`approvals/`，以及 `evidence/`、`plugins/`、`rehearsal/`、`rollback/`）都在 WORK 下，已被 `.gitignore` 排除，**不得提交**。其中 `evidence/`（侧栏证据，含真实页面标题与 ID）、`rehearsal/`（库的完整副本）、`rollback/`（隔离的笔记）尤其敏感，提交前请用 `git status` 确认工作树里没有误加的文件。各目录的用途见[运维指南 §3](../operations/operations-guide.md#ops-files)。
 
 `plugin_bundle.py` 没有参数解析，`--help` 会被当作输出路径：它先创建 `WORK/plugins/custom-sort/generated/`，再因找不到插件文件而报错退出。实际用法为 `python3 -I -B tools/plugin_bundle.py <输出目录>/obsidian_extra.json`，要求 `WORK/plugins/custom-sort/3.2.0/` 下有 `main.js` 与 `manifest.json` 且 sha256 与代码中的 `EXPECT` 一致（文件缺失时以 `FileNotFoundError` 报错，哈希不符时以 `ABORT plugin file hash mismatch` 中止）；它会写 `WORK/plugins/custom-sort/generated/`、输出文件及对应的 `obsidian_extra.skipped.json`，库中已存在的插件文件不会列入清单。新部署直接从社区插件安装 custom-sort，通常不需要运行它。
 
@@ -86,28 +90,13 @@ python3 -m venv ~/.venvs/notion-obsidian
 ~/.venvs/notion-obsidian/bin/pip install -r requirements.txt
 ```
 
-2026-11-21 实测：方式 B 安装到的是较新版本（markdown-it-py 4.3.0、requests 2.34.2、PyYAML 6.0.4），测试结果与方式 A 相同（1088 项，1 个错误、8 个跳过，见 4.1）。
+2026-11-21 实测：方式 B 安装到的是较新版本（markdown-it-py 4.3.0、requests 2.34.2、PyYAML 6.0.4），测试结果与方式 A 相同（1088 项，1 个错误、8 个跳过，见 4.1；本版新增测试后总数会增加）。
 
 注意：
 
 - 所有工具都用 `python3 -I` 运行。`-I` 会忽略 `PYTHONPATH` 等 `PYTHON*` 环境变量和用户级 site-packages（`~/.local/lib/...`），所以 `pip install --user` 装的包**不会生效**。采用方式 B 时请用虚拟环境中的解释器运行命令，例如 `~/.venvs/notion-obsidian/bin/python3 -I -B ...`；第 4 节测试命令里的 `env -i PATH=/usr/bin:/bin` 会让 `python3` 解析为系统解释器（即使已激活虚拟环境），所以那里要用 `PY` 变量指定虚拟环境解释器的绝对路径。
-- **nmig 的导入路径是写死的。** `snapshot.py:28`、`assets_fetch.py:21`、`readonly_client.py:36` 把 `/data120/Obsidian/notion-migration` 加进 `sys.path` 再导入 `nmig`；由于 `-I` 忽略 `PYTHONPATH`，测试套件和工具都要求该路径下存在 `nmig/`。在新开发机上可以用符号链接指向仓库里的副本（只影响导入，安全）：
-
-  ```bash
-  sudo install -d -o "$USER" -g "$USER" /data120/Obsidian/notion-migration
-  ln -s "$PWD/notion-migration/nmig" /data120/Obsidian/notion-migration/nmig   # 在仓库根目录执行
-  ```
-
-  这台机器若同时是生产机，`/data120/Obsidian/notion-migration/nmig` 已经存在，不要覆盖。
-
-  无 sudo 的替代（仅用于开发 / 测试，2026-11-21 实测可用）：采用方式 B 的虚拟环境时，`python3 -I` 仍会处理虚拟环境 site-packages 中的 `.pth` 文件，可以在仓库根目录执行
-
-  ```bash
-  echo "$PWD/notion-migration" > "$(~/.venvs/notion-obsidian/bin/python3 -c 'import site; print(site.getsitepackages()[0])')/nmig-repo.pth"
-  ```
-
-  之后用该虚拟环境的解释器运行测试与工具。注意：只要 `/data120/Obsidian/notion-migration/nmig` 存在（例如在生产机上），代码会因 `sys.path.insert(0, NMIG)` 优先导入那一份，而不是仓库副本；2026-11-21 核对时，仓库收录的 4 个模块与生产机上的同名文件内容相同（生产机的 `nmig/` 还有迁移工具包的其他模块）。
-- WORK 由 `os.path.abspath(__file__)` 推出，即 `tools/` 的上级目录，**不解析符号链接**。在仓库内运行时 WORK 就是仓库里的 `notion-obsidian/`，运行时目录会出现在工作树中（已被忽略）。开发时尽量只运行只读命令和测试；需要跑完整流程时，用第 5 节的隔离副本。
+- **nmig 的导入路径来自站点配置。** `snapshot.py:31`、`assets_fetch.py:24`、`readonly_client.py:41` 把 `site_config.NMIG_PATH`（`site.json` 的 `nmig_path`；省略时为 WORK 旁边的 `notion-migration/`，见 `site_config.py:51`）插到 `sys.path` 最前面再导入 `nmig`；由于 `-I` 忽略 `PYTHONPATH`，无法用环境变量代替。在仓库中运行时 WORK 是仓库的 `notion-obsidian/`，所以默认的 `nmig_path` 就是仓库自带的 `notion-migration/`：测试套件（按默认站点配置运行，仓库的 `notion-obsidian/` 下没有 `site.json`，见第 8 节）和从仓库运行的工具都导入这一份，**不需要**在 `/data120/Obsidian/notion-migration` 下安装 nmig，也不需要符号链接或 `.pth` 文件；即使在生产机上，从仓库运行时导入的也是仓库副本。2026-11-21 核对时，仓库收录的 4 个模块与生产机上的同名文件内容相同（生产机的 `nmig/` 还有迁移工具包的其他模块）。
+- WORK 由 `os.path.abspath(__file__)` 推出，即 `tools/` 的上级目录，**不解析符号链接**；站点配置的默认位置 `WORK/config/site.json` 也由它决定（`site_config.py:23`–`:25`），`nmig_path` 的默认值同样由它推出。在仓库内运行时 WORK 就是仓库里的 `notion-obsidian/`，运行时目录会出现在工作树中（已被忽略）。开发时尽量只运行只读命令和测试；需要跑完整流程时，用第 5 节的隔离副本。
 
 <a id="dev-rules"></a>
 ## 3. 编码约定
@@ -119,7 +108,8 @@ python3 -m venv ~/.venvs/notion-obsidian
 5. **共享限速与锁。** 所有 Notion 进程共用 `state/rate_gate.json`（合计 2.5 次/秒，写回在刷新期间 1.0 次/秒）。刷新与写回共用 `state/refresh.lock`（非阻塞，遇锁立即退出，不排队）；写回另有 `state/writeback.lock`。锁文件不得删除。
 6. **只能降低模式。** `wb_config` 只允许工具把有效模式向下调整（`record_downgrade`），提升模式只能由用户本人编辑 `config/writeback.json`。读不到 `writeback.db` 时有效模式最高为 `plan`（fail closed）。
 7. **不修改 `nmig`。** `notion-migration/nmig` 是导入使用的内置副本，扩展行为请在 `tools/` 中子类化（如 `ReadOnlyClient`、`BlobInventory`）。
-8. **用户可见输出中英双语**，退出码保持稳定：刷新 `0/1/2/3`，写回 `0/1/2/3/64`（含义见[运维指南 §4](../operations/operations-guide.md#ops-results)）。
+8. **用户可见输出中英双语**，退出码保持稳定：刷新 `0/1/2/3`，写回 `0/1/2/3/64`（含义见[运维指南 §4](../operations/operations-guide.md#ops-results)）。`snapshot.py` 在令牌工作区不一致时退出码为 5（`EXIT_WORKSPACE_MISMATCH`），`refresh.py` 据此报告 `snapshot failed: token workspace mismatch`；`users/me` 的返回中没有 `bot.workspace_id` 时，`snapshot.py` 打印 `ABORT: users/me returned no bot.workspace_id …` 并以通用的退出码 1 结束，`refresh.py` 只报 `snapshot failed`。
+9. **站点相关的值只从 `site_config` 取。** 工作区 ID、团队协作区、侧栏采集设置、库 / WORK / nmig 路径、读连接名不得再写成字面量；使用 `site_config` 的常量或已有的派生常量（`wb_common.PROD_VAULT` / `PROD_WORK`、`export_obsidian.TEAMSPACES`、`wb_scan.TEAMSPACES`），不要自行读取 `site.json`。见第 8 节。
 
 <a id="dev-tests"></a>
 ## 4. 运行测试
@@ -141,11 +131,12 @@ env -i PATH=/usr/bin:/bin HOME="$T/home" TMPDIR="$T/tmp" LANG=C.UTF-8 \
 ```
 
 - `env -i PATH=/usr/bin:/bin` 下的 `python3` 总是解析为 `/usr/bin/python3`，即使已激活虚拟环境也一样；依赖只装在虚拟环境中时，必须用 `PY` 指定虚拟环境解释器，否则各模块会以 `ModuleNotFoundError: requests` / `yaml` 失败。
-- 规模与耗时（2026-11-21 本机实测，Python 3.12.3）：共 **1088** 项，约 **21 分钟**（1245 秒）。
+- 规模与耗时（2026-11-29 本机实测，Python 3.12.3）：共 **1175** 项（2026-11-21 为 1088 项；本版新增 `test_site_config.py` 78 项、`test_e2e_other_site.py` 9 项），约 **21 分钟**（1259 秒）。
 - 在直接克隆、未准备夹具的仓库中，结果为 `FAILED (failures=1, errors=5, skipped=8)`：其中 5 项因缺少上面两个夹具而失败，补上夹具后单独复跑均通过；剩下 1 项 `test_v2_mode_guidance.ModeHelp.test_binding_contract_records_both_decisions` 读取未收入仓库的内部实现约定文档 `notion-obsidian/_resume_20261118/impl/IMPL_CONTRACT.md`，在仓库中必然报错，与代码功能无关。因此准备好夹具后，预期结果为 1 个错误、8 个跳过。
 - 8 个跳过：`test_docs_consistency.py` 5 项（见 4.4），以及依赖开发沙箱 `vault/` 与 `state/export.db` 的 3 项（`test_wb_scan.py` 1 项、`test_wb_state.py` 2 项）。
 - 运行过程中终端会出现 `ERROR: --expected-deviations unreadable`、`snap.db-wal is not empty` 等行，这是负向测试中子进程按预期打印的错误信息，不代表测试失败；以最后的 `Ran … / OK / FAILED` 汇总为准。
 - 测试只使用本机 `127.0.0.1` 上的 `fake_notion.py` 和临时目录，不访问真实 Notion，也不读取 `~/.config`。
+- 测试假定仓库的 `notion-obsidian/config/` 下**没有** `site.json`（即按默认站点配置运行），运行前也不要在外层环境中设置 `NOTION_OBSIDIAN_SITE_CONFIG`；原因见第 8.4 节。
 - 请以普通用户运行：以 root 运行时，三项依赖文件权限的测试会跳过（`test_refresh_snapshot_uri`、`test_wb_scan`、`test_wb_state` 各 1 项）。
 - 其他可能的跳过：未安装 `pexpect` 时伪终端审批测试跳过，未安装 `node` 时 1 项跳过。
 
@@ -161,6 +152,7 @@ python3 -I -B -m unittest discover -s notion-obsidian/tools/tests -p 'test_wb_pl
 |---|---|
 | `test_e2e_writeback.py` | 在 fake_notion 上完整走一遍：快照 → 真实的 refresh 轮次（`--use-snapshot`）→ 本地编辑 → `status` / `plan` / `show` → 通过伪终端输入挑战短语的 `apply` → W1–W10 与采纳 → 故障注入（409、提交后 503、连接中断、两步之间 kill -9 后续办）→ 回退演练 → 删除与改名策略 |
 | `test_e2e_sandbox.py` | 两轮 Notion → Obsidian 的小型沙箱演练（复制的 SQLite 快照 + 假读连接） |
+| `test_e2e_other_site.py` | 本版新增：用另一套站点配置（非默认的工作区、团队协作区与路径）在 fake_notion 上端到端运行一次，见第 8.4 节 |
 
 ```bash
 PY=/usr/bin/python3            # 方式 B：PY=~/.venvs/notion-obsidian/bin/python3
@@ -169,7 +161,7 @@ env -i PATH=/usr/bin:/bin HOME="$T/home" TMPDIR="$T/tmp" LANG=C.UTF-8 \
   "$PY" -I -B -m unittest discover -s notion-obsidian/tools/tests -p 'test_e2e_*.py' -v
 ```
 
-2026-11-21 实测：22 项，约 4 分钟（232 秒），全部通过；另在带有 `CLAUDECODE` / `AI_AGENT` / `CLAUDE_CODE_*` 变量的终端中直接运行（不加 `env -i`）同样通过，子进程环境已剔除这些变量。这两组测试需要 `pexpect`。子进程环境中会去掉上述 AI / CI 变量，只针对假服务和假令牌；本人终端检查本身没有改动，测试同样验证了它在这些变量存在、无 TTY 或管道输入时会拒绝。`fake_notion.FakeNotion` 的用法见该文件开头的说明。
+2026-11-29 实测：31 项（含本版新增的 `test_e2e_other_site.py` 9 项），约 4 分钟（235 秒），全部通过（2026-11-21 为 22 项、232 秒）；另在带有 `CLAUDECODE` / `AI_AGENT` / `CLAUDE_CODE_*` 变量的终端中直接运行（不加 `env -i`）同样通过，子进程环境已剔除这些变量。这两组测试需要 `pexpect`。子进程环境中会去掉上述 AI / CI 变量，只针对假服务和假令牌；本人终端检查本身没有改动，测试同样验证了它在这些变量存在、无 TTY 或管道输入时会拒绝。`fake_notion.FakeNotion` 的用法见该文件开头的说明。
 
 ### 4.3 手动回归脚本（不在 unittest 套件中）
 
@@ -197,10 +189,10 @@ T=$(mktemp -d) && cp -r . "$T/repo" && mkdir -p "$T/repo/notion-obsidian/docs" \
 <a id="dev-rehearsal"></a>
 ## 5. 演练与离线复现
 
-- **隔离工作目录。** WORK 永远是脚本所在 `tools/` 的上级目录。`refresh.py` 没有 `--work` 参数，即使用 `--vault ... --allow-other-vault` 指向另一个库，状态、快照和报告仍写在脚本所属的 WORK 下。因此演练必须在一份**完整的独立副本**中进行：复制 `tools/`，准备副本自己的 `config/`、`state/` 和库副本，再用副本中的脚本运行。生产工具即便指定另一个库也可能写生产状态（见[操作手册 §7.2](../usage/operations-manual.md#sec-7-2)）。
+- **隔离工作目录。** WORK 永远是脚本所在 `tools/` 的上级目录，副本也从自己的 `config/site.json` 读站点配置：从生产复制 `config/` 时，副本得到同一套设置（包括 `vault` 与 `prod_work`），需要时为副本另写一份（仍要写全 7 个必填键，且 `vault`、`prod_work`、`nmig_path` 互不包含）。`refresh.py` 在任何 WORK 中都默认发布到 site.json 的 `vault`：副本沿用生产的 site.json 时，不加 `--vault <库副本> --allow-other-vault` 就会发布到正式库。`refresh.py` 没有 `--work` 参数，即使用 `--vault ... --allow-other-vault` 指向另一个库，状态、快照和报告仍写在脚本所属的 WORK 下。因此演练必须在一份**完整的独立副本**中进行：复制 `tools/`，准备副本自己的 `config/`、`state/` 和库副本，再用副本中的脚本运行。生产工具即便指定另一个库也可能写生产状态（见[操作手册 §7.2](../usage/operations-manual.md#sec-7-2)）。
 - **离线重放快照。** `python3 -I -B tools/refresh.py --use-snapshot snapshots/snap_<TS>.db --vault <库副本> --allow-other-vault` 不抓侧栏、不访问 Notion，用一份已完成的快照走完导出 → 校验 → 发布。
 - **写回演练。** `writeback.py` 支持 `--work`、`--vault`、`--base-url`（指向本地假服务）、`--read-token-file`、`--token-file`。在生产 WORK 以外，写回工具不会默认使用正式库，必须显式给出 `--vault`。
-- **发布 / 回退演练。** `python3 -I -B tools/rehearse.py <run_id>` 把正式库只读复制到 `WORK/rehearsal/<run_id>/`，在副本上发布 `staging/<run_id>`、再发布一次检查幂等、然后回退并逐文件比对，结果写入 `reports/<run_id>/rollback_rehearsal.json`。它读取 `rehearse.py:19` 的正式库路径作为复制来源。
+- **发布 / 回退演练。** `python3 -I -B tools/rehearse.py <run_id>` 把正式库只读复制到 `WORK/rehearsal/<run_id>/`，在副本上发布 `staging/<run_id>`、再发布一次检查幂等、然后回退并逐文件比对，结果写入 `reports/<run_id>/rollback_rehearsal.json`。它读取 `rehearse.py:23` 的正式库路径（`site_config.VAULT`，即 `site.json` 的 `vault`）作为复制来源。
 
 <a id="dev-runbook"></a>
 ## 6. 开发沙箱与部署 / 回退 Runbook（转写自 README-DEV.txt）
@@ -328,5 +320,42 @@ mkdir "$R/state"; for f in writeback.db writeback.db-wal writeback.db-shm base a
 | 修改导出渲染 | 渲染器版本变化后，下一轮会以 `renderer_version_changed` 整轮暂停，需本人核对后放行；同时检查 `tests/test_export_block_lines.py` 与 `verify_vault.py` 的 C01–C10 |
 | 新增状态文件 | 若只有新工具使用，把它加入第 6.2 节 R4 的 `mv` 清单（`test_docs_consistency.py` 在沙箱中检查这一点） |
 | 修改 `export.db` 结构 | 只能由 `wb_state.ensure_export_db` 在发布时迁移；同步更新第 6.2 节的部署 / 回退说明 |
-| 修改团队协作区或路径 | 这些值写死在多个模块中，见 [README · 移植性说明](../../README.md#portability) |
+| 修改团队协作区或路径 | 部署方改 `config/site.json` 即可，不改代码（[README · 移植性说明](../../README.md#portability)）；代码中不要再写这些值的字面量（第 3 节第 9 条） |
+| 新增 / 修改站点配置键 | `tools/site_config.py` 的 `DEFAULTS`、`REQUIRED`（会指定工作区、团队协作区或写入位置的键必须列入）、`_validate()`、跨键规则 `_check_combination()` 与模块末尾的常量；未知键会被拒绝。新键的默认值必须精确复现现有行为（第 8.3 节）；同步更新 [`examples/site.example.json`](../../examples/site.example.json)（需要时）、[README · 移植性说明](../../README.md#portability)、[部署指南 §2](../deployment/deployment-guide.md#dep-2) 与 `tests/test_site_config.py` |
 | 修改用户可见命令或提示 | 同步更新[操作手册](../usage/operations-manual.md)，避免文档与 `--help` 不一致 |
+
+<a id="dev-site-config"></a>
+## 8. 站点配置（site_config.py）
+
+`tools/site_config.py` 把“这套部署服务哪个 Notion 工作区、装在哪里”集中到一处，替代了以前分散在各模块里的字面量。部署方怎么填写见 [README · 移植性说明](../../README.md#portability)与[部署指南 §2](../deployment/deployment-guide.md#dep-2)；本节是修改代码时要遵守的约定。
+
+### 8.1 各模块如何读取
+
+- **导入时读取一次。** `load()` 依次查找环境变量 `NOTION_OBSIDIAN_SITE_CONFIG` 指定的文件（必须是绝对路径，设置了就必须存在）、`WORK/config/site.json`（用 `os.path.lexists` 判断：这个位置上是悬空的符号链接或目录时报错，而不是当作没有文件），都没有时只用 `DEFAULTS`。有文件时，文件必须含 `REQUIRED` 中的全部 7 个键（`workspace_id`、`workspace_label`、`teamspaces`、`sidebar_start_url`、`vault`、`prod_work`、`read_connection_name`），否则报 `missing required keys: …`；只有 `opencli_session`、`nmig_path` 和 `ui_*` 四个键会从 `DEFAULTS` 补齐。逐键校验在 `_validate()`，跨键规则在 `_check_combination()`（团队协作区名称不得等于 `ui_skip_labels` / `ui_section_labels` 中的界面文字；`vault`、`prod_work`、`nmig_path` 按 realpath 互不相同、互不包含）。团队协作区名称与 `workspace_label`（加上 `" 目录索引.md"`）用 `name_problems()` 检查，它与 `verify_vault.py` 的 C09（`_component_issues`）规则相同，`FORBIDDEN_NAME_CHARS` 也与 `verify_vault.FORBIDDEN_NAME_CHARS` 相同；修改 C09 的文件名规则时要同步修改这里。结果以模块级常量导出：`WORKSPACE_ID`、`WORKSPACE_LABEL`、`TEAMSPACES`（元组）、`SIDEBAR_START_URL`、`OPENCLI_SESSION`、`UI_ADD_PREFIXES`、`UI_SKIP_LABELS`、`UI_SECTION_LABELS`、`UI_OUT_OF_SCOPE_SKIP`、`VAULT`、`PROD_WORK`、`NMIG_PATH`、`READ_CONNECTION_NAME`，另有 `SITE`（全部生效设置）、`SOURCE`（所用文件的绝对路径，没有文件时为 `None`）和 `SHA256`（生效设置按键排序后的 JSON 的 sha256）。`is_default(*keys)` 判断给定的键（不给时为全部键）是否仍是默认值；`describe()` 返回 `refresh.py` 写在运行日志开头的那一行 `site config: … (sha256 …)`。
+- **出错即停。** 文件无效时 `load()` 抛出 `SiteConfigError`，模块在导入时把它转成 `SystemExit("site config error: …")`，所以任何导入了它（直接或间接）的工具都会在启动时退出，退出码 1；不存在“部分生效”或静默回退。
+- **使用方式。** 模块先确保 `tools/` 在 `sys.path` 中（`python3 -I` 不加入脚本目录，测试也会按文件路径加载模块），再 `import site_config`，在模块顶层把常量赋给自己的名称，例如 `export_obsidian.py:60` 的 `TEAMSPACES = list(site_config.TEAMSPACES)`、`capture_sidebar.py:48` 的 `SESSION = site_config.OPENCLI_SESSION`。另一些模块经已有的派生常量间接使用：`wb_common.PROD_VAULT` / `PROD_WORK`（`refresh.py`、`publish_vault.py`、`rollback.py`、`writeback.py`、`wb_apply.py`），`wb_scan.TEAMSPACES`（`wb_plan.py`），`export_obsidian.TEAMSPACES`（`md2blocks.py`）。新代码沿用这些名称，不要自己再解析 `site.json`。
+- **值在导入时固定。** 进程运行期间修改文件或环境变量不会生效。要测试另一套站点配置，就在子进程中运行工具（8.4）；只测加载与校验规则时，直接调用 `site_config.load(path=..., environ={...})`，它返回 `(设置, 来源)`，不影响已导入的常量。
+
+### 8.2 nmig 的导入顺序
+
+`snapshot.py`、`assets_fetch.py`、`readonly_client.py` 要先知道 `nmig_path` 才能导入 `nmig`，顺序固定为：把 `tools/` 插入 `sys.path` → `import site_config` → 把 `site_config.NMIG_PATH` 插入 `sys.path` → `from nmig… import …`（`snapshot.py:28`–`:36`、`assets_fetch.py:21`–`:27`、`readonly_client.py:36`–`:45`）。因此：
+
+- `site_config.py` 只能依赖标准库，不得导入 `nmig`、`requests` 或任何 `tools/` 模块；
+- 在这三个模块里，`import site_config` 必须留在第一条 `nmig` 导入之前，整理导入顺序时不要把它挪到后面。
+
+### 8.3 默认值必须等于原来的值
+
+- 已有部署（包括原生产环境）没有 `site.json`，完全按 `DEFAULTS` 运行。`nmig_path` 的默认值按 WORK 计算（WORK 旁边的 `notion-migration/`），对原生产 WORK 正好是原来写死的 `/data120/Obsidian/notion-migration`。改动任何一个默认值，都会在部署方毫不知情的情况下改变这些部署的工作区守卫、库 / WORK / nmig 路径、侧栏采集，以及生成的文件：目录索引笔记名、`sortspec.md`（`sortspec.py:27` 的 `TASK_SECTIONS` 含索引笔记名）、库内 `Notion_Obsidian/README.md`（`export_obsidian.py:132` 按 `is_default` 选择模板）和库的顶层文件夹。
+- 导出器的约定是“任何渲染字节可能变化时都要提升 `RENDERER_VERSION`”（`export_obsidian.py:46`–`:48`，写回会拒绝由其他渲染器版本生成的笔记）。默认值的变化绕过了这条约定：字节变了，渲染器版本却没有变。
+- 测试也把默认值下的字节固定住了，例如 `tests/test_export_block_lines.py:296`（库内 README 的 sha256）、`:1052` 与 `tests/test_verify_vault.py:2156`（含默认索引笔记名的 sortspec 段落）。
+- 所以，为新站点改变行为一律通过配置，不改 `DEFAULTS`。新增配置键时，默认值必须精确复现现有行为（包括生成的字节），并在 `_validate()` 中加入它的校验（未知键会被拒绝），同时补充 `tests/test_site_config.py` 的相应测试（另见第 7 节的表格）。
+
+### 8.4 测试与 site.json
+
+- **仓库里不放 site.json。** 在仓库中运行测试时 WORK 是仓库的 `notion-obsidian/`，那里按设计没有 `config/site.json`，全部测试都按默认值运行。**不要在仓库的 `notion-obsidian/config/` 下创建 `site.json`**：该目录被 `.gitignore` 排除，`git status` 看不到它，但它会悄悄改变每个测试和每个从仓库运行的工具所用的设置。也不要把任何 `site.json` 提交进版本库：它属于具体部署（含工作区 ID 和本机路径），只在部署的 WORK 的 `config/` 中创建；仓库里只有占位符模板 `examples/site.example.json`。
+- **用环境变量指定另一套配置。** 需要另一套站点配置时，把配置写到临时目录中的文件，只在子进程的环境中设置 `NOTION_OBSIDIAN_SITE_CONFIG`（例如 `env={**os.environ, "NOTION_OBSIDIAN_SITE_CONFIG": path}`），值必须是绝对路径，文件要写全 7 个必填键。不是绝对路径、文件不存在或缺少必填键时都报错，不会回退到默认值。`python3 -I` 只忽略 `PYTHON*` 变量，所以该变量对 `-I` 启动的工具有效；`refresh.py` 的 `Runner` 调用子工具时不传 `env`（`refresh.py:220`），子工具会继承它。子工具各自在导入时重新读取站点配置，`refresh.py` 不在进程之间核对 `SHA256`：一轮进行中修改 site.json，后面启动的子工具会用到新设置。为子进程自建环境（例如只传 `PATH`）的测试则收不到它。
+- **不要在外层设置该变量。** 在运行测试的 shell 中设置 `NOTION_OBSIDIAN_SITE_CONFIG`，继承环境的子进程会使用它，而自建环境的子进程不会，同一个测试里可能出现两套设置。
+- **本版新增的测试文件**（与本版代码同时编写）：
+  - `tests/test_site_config.py`：站点配置加载器（查找顺序与校验规则）和各模块接线的单元测试。
+  - `tests/test_e2e_other_site.py`：用另一套站点配置在 fake_notion 上端到端运行一次；文件名匹配 `test_e2e_*.py`，属于第 4.2 节的端到端测试组。
+- 因为新增了这些测试，第 4.1、4.2 节和第 2 节给出的总数（2026-11-21 实测）不再是本版的预期值；本版的实测结果记录在 [CHANGELOG](../../CHANGELOG.md) 的“验证”一节，由维护者在实测后更新到这里。
