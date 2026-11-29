@@ -49,7 +49,7 @@ import wb_common  # noqa: E402
 import wb_locks  # noqa: E402
 
 WORK = os.path.dirname(HERE)
-EXPECTED_VAULT = "/data120/Obsidian/Godcreate"
+EXPECTED_VAULT = wb_common.PROD_VAULT  # config/site.json "vault"
 RESTORE_OPS = ("REPLACE", "LINK_REWRITE_ONLY", "LOCAL_KEYS_ONLY", "GENERATED_OVERWRITE", "ADOPT_WRITEBACK")
 CONFLICT_OPS = ("CONFLICT_BOTH", "CONFLICT_MOVED_EDITED", "CONFLICT_NOT_FILE", "CONFLICT_UNTRACKED", "CONFLICT_LOCAL")
 DB_ONLY_OPS = ("ADOPT", "ADOPT_RENAME", "TRASHED_VIA_WRITEBACK")
@@ -347,7 +347,7 @@ def main(argv=None):
     ap.add_argument("--no-db", action="store_true", help="files only; leave the databases as they are")
     a = ap.parse_args(argv)
     vault = os.path.realpath(a.vault)
-    if vault != EXPECTED_VAULT and not a.allow_other_vault:
+    if vault != os.path.realpath(EXPECTED_VAULT) and not a.allow_other_vault:  # realpath: symlinked parents
         sys.exit(f"ABORT: vault must be {EXPECTED_VAULT}")
     jpath = a.journal or os.path.join(WORK, "reports", a.run_id, "publish_journal.jsonl")
     entries = load_journal(jpath)

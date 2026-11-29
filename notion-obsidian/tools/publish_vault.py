@@ -90,7 +90,7 @@ import wb_locks  # noqa: E402
 import wb_state  # noqa: E402
 
 WORK = os.path.dirname(HERE)
-EXPECTED_VAULT = "/data120/Obsidian/Godcreate"
+EXPECTED_VAULT = wb_common.PROD_VAULT  # config/site.json "vault"
 TASK_DIR = "Notion_Obsidian"
 PUB_SCHEMA = """
 CREATE TABLE IF NOT EXISTS published_files(rel_path TEXT PRIMARY KEY, sha256 TEXT, notion_id TEXT, kind TEXT,
@@ -2433,7 +2433,7 @@ def main(argv=None):
                     help="hold state/refresh.lock (next to --state) during the apply; for manual runs outside refresh.py")
     a = ap.parse_args(argv)
     vault = os.path.realpath(a.vault)
-    if vault != EXPECTED_VAULT and not a.allow_other_vault:
+    if vault != os.path.realpath(EXPECTED_VAULT) and not a.allow_other_vault:  # realpath: symlinked parents
         sys.exit(f"ABORT: vault must be {EXPECTED_VAULT} (got {vault})")
     if not os.path.isdir(vault) or os.path.islink(a.vault):
         sys.exit("ABORT: vault root missing or a symlink")

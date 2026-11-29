@@ -25,7 +25,10 @@ import sys
 import threading
 import uuid
 
-NMIG = "/data120/Obsidian/notion-migration"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ first: site_config names the nmig path
+import site_config  # noqa: E402
+
+NMIG = site_config.NMIG_PATH
 sys.path.insert(0, NMIG)
 
 from nmig.client import NotionAPIError  # noqa: E402
@@ -38,6 +41,7 @@ from rate_gate import RateGate  # noqa: E402
 from readonly_client import make_read_client  # noqa: E402
 
 WORK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXIT_WORKSPACE_MISMATCH = 5  # refresh.py reports it as "snapshot failed: token workspace mismatch"
 RATE_GATE_STATE = os.path.join(WORK, "state", "rate_gate.json")
 RATE_GATE_TOTAL_RPS = 2.5  # WRITEBACK_SPEC §15 rate_limit_total_rps, shared by every Notion API process
 BLOBS = os.path.join(WORK, "blobs")
@@ -256,8 +260,14 @@ def main():
                               gate=RateGate(RATE_GATE_STATE, total_rps=RATE_GATE_TOTAL_RPS))
     me = client.me()
     ws = (me.get("bot") or {}).get("workspace_id")
-    if ws != "c893af62-39e0-4e16-bfa8-2ca081395c81":
-        sys.exit(f"ABORT: token workspace mismatch ({ws})")
+    if not ws:
+        sys.exit("ABORT: users/me returned no bot.workspace_id (use the token of the read-only internal integration)")
+    if ws != site_config.WORKSPACE_ID:
+        print(f"ABORT: token workspace mismatch ({ws}): this deployment serves workspace "
+              f"{site_config.WORKSPACE_ID} ({site_config.describe()}). To serve the token's workspace, set "
+              f"\"workspace_id\": \"{ws}\" in config/site.json (docs/deployment/deployment-guide.md, section 2).",
+              file=sys.stderr, flush=True)
+        sys.exit(EXIT_WORKSPACE_MISMATCH)
     kinds_path = a.db + ".roots.json"
     store = Store(a.db)
     if os.path.exists(kinds_path):  # resume: reuse the kinds detected on the first run

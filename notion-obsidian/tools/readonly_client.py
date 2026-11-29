@@ -33,7 +33,12 @@ from urllib.parse import unquote
 
 import requests
 
-NMIG = "/data120/Obsidian/notion-migration"
+_SITE_TOOLS = os.path.dirname(os.path.abspath(__file__))
+if _SITE_TOOLS not in sys.path:  # loaded by file path / python3 -I drops the script dir
+    sys.path.insert(0, _SITE_TOOLS)
+import site_config  # noqa: E402
+
+NMIG = site_config.NMIG_PATH
 if NMIG not in sys.path:
     sys.path.insert(0, NMIG)
 

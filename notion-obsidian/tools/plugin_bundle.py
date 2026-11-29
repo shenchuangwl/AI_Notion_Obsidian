@@ -15,7 +15,11 @@ def sha(p):
     return hashlib.sha256(open(p, "rb").read()).hexdigest()
 
 
-VAULT = "/data120/Obsidian/Godcreate"
+if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import site_config  # noqa: E402
+
+VAULT = site_config.VAULT  # config/site.json "vault"
 
 
 def main(out):

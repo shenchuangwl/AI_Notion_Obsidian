@@ -54,7 +54,7 @@ from markdown_it import MarkdownIt
 from markdown_it.common.utils import escapeHtml
 
 # ---------------------------------------------------------------------------------------------- constants
-RENDER_TS = "General"  # teamspace argument for rendering: only attachments use it (never R-class content)
+RENDER_TS = EO.TEAMSPACES[0]  # teamspace argument for rendering: only attachments use it (never R-class content)
 ANN_KEYS = ("bold", "italic", "strikethrough", "underline", "code")
 HEADINGS = ("heading_1", "heading_2", "heading_3", "heading_4")
 LIST_TYPES = ("bulleted_list_item", "numbered_list_item", "to_do")

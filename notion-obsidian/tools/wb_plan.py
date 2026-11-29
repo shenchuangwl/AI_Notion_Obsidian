@@ -1183,7 +1183,7 @@ class PagePlanner:
         try:
             ex.blocks = ChainMap(overlay, saved["blocks"])
             ex.report, ex.lists, ex._rec, ex._sandbox = defaultdict(Counter), defaultdict(list), None, True
-            return [str(x) for x in ex.render_blocks("wbplan-canon-root", "General", prefix)]
+            return [str(x) for x in ex.render_blocks("wbplan-canon-root", wb_scan.TEAMSPACES[0], prefix)]
         finally:
             for k, v in saved.items():
                 setattr(ex, k, v)
@@ -3406,7 +3406,7 @@ def _render_request(ctx, children, with_mask=False):
     try:
         ex.blocks = ChainMap(overlay, saved["blocks"])
         ex.report, ex.lists, ex._rec, ex._sandbox = defaultdict(Counter), defaultdict(list), rec, True
-        elems = list(ex.render_blocks("wbplan-n-root", "General", ""))
+        elems = list(ex.render_blocks("wbplan-n-root", wb_scan.TEAMSPACES[0], ""))
     finally:
         for k, v in saved.items():
             setattr(ex, k, v)

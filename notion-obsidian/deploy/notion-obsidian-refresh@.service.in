@@ -1,0 +1,25 @@
+# Template of notion-obsidian-refresh@.service for an installation outside the original paths.
+# Render it (docs/deployment/deployment-guide.md, section 10) and install the result as
+# ~/.config/systemd/user/notion-obsidian-refresh@.service. WORK must be an absolute path without spaces or any of
+# | & % \ (sed and systemd specifiers). Render only when both opencli and node are found:
+#   OPENCLI=$(command -v opencli) || echo "opencli not found" >&2
+#   NODE=$(command -v node) || echo "node not found" >&2
+#   [ -n "$OPENCLI" ] && [ -n "$NODE" ] && sed -e "s|@WORK@|$WORK|g" -e "s|@PYTHON@|/usr/bin/python3|g" \
+#       -e "s|@PATH@|$(dirname "$OPENCLI"):$(dirname "$NODE"):/usr/local/bin:/usr/bin:/bin|g" \
+#       notion-obsidian-refresh@.service.in > ~/.config/systemd/user/notion-obsidian-refresh@.service
+# @WORK@   = the directory that contains tools/ (and config/site.json)
+# @PYTHON@ = the interpreter that has the dependencies (system python3, or a virtualenv's python3)
+# @PATH@   = PATH for the run; it must contain the directories of opencli and node (sidebar capture)
+[Unit]
+Description=Notion -> Obsidian one-way refresh (%i) for @WORK@
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=@WORK@/tools
+Environment=PATH=@PATH@
+# %i = incremental | full ; tokens are read by the tool from ~/.config/notion-migrate/.env (chmod 600), never logged.
+# Workspace, teamspaces and paths come from @WORK@/config/site.json (see examples/site.example.json).
+ExecStart=@PYTHON@ -I @WORK@/tools/refresh.py --mode %i
+TimeoutStartSec=6h
+Nice=10

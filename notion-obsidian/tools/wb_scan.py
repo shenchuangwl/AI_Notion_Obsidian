@@ -67,10 +67,11 @@ if _HERE not in sys.path:
 
 import wb_common  # noqa: E402
 import wb_state  # noqa: E402
+import site_config  # noqa: E402
 
 SCAN_VERSION = 1
 TASK_DIR = "Notion_Obsidian"
-TEAMSPACES = ("General", "Quantitative Investing", "x_to_notion", "Godcreate Business", "Godcreate AI工作空间")
+TEAMSPACES = tuple(site_config.TEAMSPACES)  # config/site.json
 NOTE_KINDS = ("page", "row", "database", "template")
 ATT = "_attachments"
 
