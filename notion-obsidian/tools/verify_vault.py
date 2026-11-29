@@ -75,6 +75,7 @@ _TOOLS = os.path.dirname(os.path.abspath(__file__))
 if _TOOLS not in sys.path:  # python3 -I omits the script directory
     sys.path.insert(0, _TOOLS)
 from wb_common import open_snapshot_reader, snapshot_sidecars_with_data, snapshot_signature  # noqa: E402
+import site_config  # noqa: E402
 
 try:  # PyYAML is optional; a minimal frontmatter parser is used otherwise.
     import yaml as _yaml  # type: ignore
@@ -84,13 +85,7 @@ except Exception:  # pragma: no cover - depends on environment
 VERSION = "1.3"
 
 # ---------------------------------------------------------------- SPEC constants
-SPEC_TEAMSPACES = [
-    "General",
-    "Quantitative Investing",
-    "x_to_notion",
-    "Godcreate Business",
-    "Godcreate AI工作空间",
-]
+SPEC_TEAMSPACES = list(site_config.TEAMSPACES)  # config/site.json (defaults = the original five)
 TASK_DIR = "Notion_Obsidian"
 SORTSPEC_REL = TASK_DIR + "/sortspec.md"
 ATT = "_attachments"
@@ -109,6 +104,8 @@ REQUIRED_FIELDS = (
     "notion_last_edited_time",
 )
 RESERVED_PROP_KEYS = ("aliases", "tags", "cssclasses")
+# names the exporter always writes as prop_<name> (export_obsidian.RESERVED_FM, compared case-insensitively)
+EXPORT_PREFIXED_PROP_KEYS = ("aliases", "tags", "cssclasses", "cssclass", "alias", "tag")
 
 
 def row_prop_keys(pname):
@@ -118,7 +115,7 @@ def row_prop_keys(pname):
     if pname.startswith("notion_") or pname in RESERVED_PROP_KEYS:
         return ["prop_" + pname]
     cf = pname.casefold()
-    if cf.startswith("notion_") or cf in RESERVED_PROP_KEYS or pname == "sorting-spec":
+    if cf.startswith("notion_") or cf in RESERVED_PROP_KEYS or cf in EXPORT_PREFIXED_PROP_KEYS or pname == "sorting-spec":
         return [pname, "prop_" + pname]
     return [pname]
 
@@ -165,7 +162,7 @@ SENSITIVE_PATTERNS = (
 
 CHECK_TITLES = OrderedDict(
     [
-        ("C01", "库顶层：5 个团队协作区文件夹 + Notion_Obsidian，无其他非隐藏项"),
+        ("C01", f"库顶层：{len(SPEC_TEAMSPACES)} 个团队协作区文件夹 + Notion_Obsidian，无其他非隐藏项"),
         ("C02", "身份集合：notion_id 缺失 / 多余 / 重复（含数据库模板，按 kind 统计）"),
         ("C03", "层级：位置（含 _templates）、folder note 结构、notion_parent_id / teamspace / kind / 文件名、.base"),
         ("C04", "顺序：notion_order 与父笔记正文中子对象链接顺序、数据库说明笔记“模板”小节链接顺序"),
@@ -3338,7 +3335,7 @@ def _order_compare(expected, items):
     return missing, inv
 
 
-INDEX_REL = TASK_DIR + "/Godcreate 目录索引.md"
+INDEX_REL = TASK_DIR + f"/{site_config.WORKSPACE_LABEL} 目录索引.md"
 
 
 def _check_index(ctx):

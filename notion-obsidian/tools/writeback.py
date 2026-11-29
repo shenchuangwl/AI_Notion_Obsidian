@@ -64,7 +64,7 @@ from wb_plan import WbError  # noqa: E402
 
 EXIT_OK, EXIT_FAIL, EXIT_REFUSED, EXIT_GATE = 0, 1, 2, 3
 EXIT_USAGE = 64
-PROD_WORK = "/data120/Obsidian/notion-obsidian"
+PROD_WORK = wb_common.PROD_WORK  # config/site.json "prod_work"
 MODE_OFF_TEXT = ("写回模式为 off（config/writeback.json）：writeback.py 只打印说明，不生成计划、不读写 Notion。\n"
                  "Write-back mode is off: nothing is planned or written. 启用只读预览请由用户把 mode 改为 \"plan\"；"
                  "写入还需要 whitelist/full、read_integration_readonly_confirmed_at 与白名单。")
@@ -92,7 +92,7 @@ def _safe(s):
 def _paths(args):
     work = os.path.abspath(getattr(args, "work", None) or wb_common.WORK)
     vault = getattr(args, "vault", None)
-    if not vault and work == PROD_WORK:
+    if not vault and os.path.realpath(work) == os.path.realpath(PROD_WORK):  # as wb_apply.Paths
         vault = wb_common.PROD_VAULT
     return wb_plan.Paths(work, vault)
 
@@ -1934,7 +1934,7 @@ def build_parser():
     common = argparse.ArgumentParser(add_help=False)
     g = common.add_argument_group("通用选项 common options")
     g.add_argument("--work", default=argparse.SUPPRESS, help="工作目录（默认 tools/ 的上级）/ WORK root (rehearsals)")
-    g.add_argument("--vault", default=argparse.SUPPRESS, help="库路径（正式部署默认 Godcreate）/ vault path")
+    g.add_argument("--vault", default=argparse.SUPPRESS, help="库路径（正式部署默认 config/site.json 的 vault）/ vault path")
     g.add_argument("--base-url", default=argparse.SUPPRESS, help="Notion API 地址（测试用本地假服务）/ API base URL")
     g.add_argument("--read-token-file", default=argparse.SUPPRESS, help="读令牌文件 / read token file")
     g.add_argument("--token-file", default=argparse.SUPPRESS,

@@ -165,7 +165,7 @@ class _GuardAbort(Exception):
 
 
 # =============================================================================================== paths
-PROD_WORK = "/data120/Obsidian/notion-obsidian"
+PROD_WORK = wb_common.PROD_WORK  # config/site.json "prod_work"
 
 
 def vault_problem(paths, plan):
@@ -3551,7 +3551,7 @@ def _adopt_pipeline(ctx, written, *, runner=None, blobs_dir=None, sidebar=None, 
             ids_file = os.path.join(rep, f"only_ids-{mode}.txt")
             wb_common.atomic_write(ids_file, ("".join(f"{i}\n" for i in sorted(only))).encode())
             pargs += ["--only-ids", ids_file]
-        if os.path.realpath(paths.vault) != wb_common.PROD_VAULT:
+        if os.path.realpath(paths.vault) != os.path.realpath(wb_common.PROD_VAULT):
             pargs.append("--allow-other-vault")
         rc = run("publish_vault.py", pargs, timeout=3600)
         out["steps"].setdefault("publish_plan", rc)

@@ -16,7 +16,11 @@ import sys
 
 WORK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 T = os.path.join(WORK, "tools")
-FORMAL = "/data120/Obsidian/Godcreate"
+if T not in sys.path:
+    sys.path.insert(0, T)
+import site_config  # noqa: E402
+
+FORMAL = site_config.VAULT  # config/site.json "vault"
 
 
 def tree(root):

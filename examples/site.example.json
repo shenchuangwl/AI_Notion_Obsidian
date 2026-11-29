@@ -1,0 +1,13 @@
+{
+  "_comment": "复制为 <WORK>/config/site.json 后逐项修改（WORK = tools/ 的上级目录）。说明见 docs/deployment/deployment-guide.md 第 2 节；以下划线开头的键是注释，会被忽略。没有 site.json 时使用内置默认值（原工作区）。",
+  "_required": "必须保留并填写的 7 个键：workspace_id、workspace_label、teamspaces、sidebar_start_url、vault、prod_work、read_connection_name（缺一个就报 missing required keys）。opencli_session 与 nmig_path 可以删除（取默认值；nmig_path 的默认值是 WORK 旁边的 notion-migration 目录）。vault、prod_work、nmig_path 必须是三个互不包含的目录。",
+  "workspace_id": "把这里换成你的 Notion 工作区 ID（32 位十六进制，可带连字符）；这一行不能删除，还不知道 ID 时先填 32 个 0，见部署指南第 2.2 节",
+  "workspace_label": "MyWorkspace",
+  "teamspaces": ["Team A", "Team B"],
+  "sidebar_start_url": "https://app.notion.com/p/<你工作区里任意一个页面的 32 位 ID>",
+  "opencli_session": "nmig_ro_sidebar",
+  "vault": "/home/<你的用户名>/Obsidian/MyVault",
+  "prod_work": "/home/<你的用户名>/Obsidian/notion-obsidian",
+  "nmig_path": "/home/<你的用户名>/Obsidian/notion-migration",
+  "read_connection_name": "Notion Obsidian 只读"
+}

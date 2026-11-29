@@ -41,6 +41,7 @@ if _TOOLS not in sys.path:  # `python3 -I` does not put the script directory on 
     sys.path.insert(0, _TOOLS)
 from wb_common import open_snapshot_reader, snapshot_signature  # noqa: E402
 from wb_norm import canon_block, page_blocks_dfs, page_json_sha, page_json_sha_canon  # noqa: E402
+import site_config  # noqa: E402
 
 # Bump whenever ANY rendered byte can change (write-back refuses notes rendered by another version).
 # 1.2.1 = byte-identical to the 2026-11-17 09:49 renderer + block_lines recording + name overrides.
@@ -56,7 +57,8 @@ def renderer_bytes_frozen(version=None):
     return (RENDERER_VERSION if version is None else version) in BYTE_FROZEN_RENDERERS
 
 WORK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TEAMSPACES = ["General", "Quantitative Investing", "x_to_notion", "Godcreate Business", "Godcreate AI工作空间"]
+TEAMSPACES = list(site_config.TEAMSPACES)  # config/site.json; each one is a top-level vault folder
+INDEX_TITLE = f"{site_config.WORKSPACE_LABEL} 目录索引"  # Notion_Obsidian/<INDEX_TITLE>.md
 TASK_DIR = "Notion_Obsidian"
 ATT_DIR = "_attachments"
 RESERVED_FM = {"aliases", "tags", "cssclasses", "cssclass", "alias", "tag"}
@@ -104,8 +106,31 @@ README_LINES_NEXT = [
 ]
 
 
+def site_readme_lines():
+    """README for a site whose workspace, teamspaces or WORK differ from the defaults (config/site.json)."""
+    label, names = site_config.WORKSPACE_LABEL, site_config.TEAMSPACES
+    return [
+        "# Notion_Obsidian：本库说明",
+        "",
+        f"本库由 Notion 工作区 {label} 的 {len(names)} 个团队协作区导出生成（{'、'.join(names)}）。",
+        "",
+        README_LINES_NEXT[4],
+        README_LINES_NEXT[5],
+        f"- 文件列表顺序由社区插件 Custom File Explorer sorting 按 `Notion_Obsidian/sortspec.md` 呈现；`{INDEX_TITLE}` 也按 Notion 顺序列出全部页面。",
+        README_LINES_NEXT[7],
+        README_LINES_NEXT[8],
+        README_LINES_NEXT[9],
+        f"- 工具、快照、备份与报告在库外：`{site_config.PROD_WORK}/`。",
+        README_LINES_NEXT[11],
+        "",
+        README_LINES_NEXT[13],
+    ]
+
+
 def readme_lines():
-    """Lines of Notion_Obsidian/README.md for the current renderer version."""
+    """Lines of Notion_Obsidian/README.md for the current renderer version (another site: site_readme_lines)."""
+    if not site_config.is_default("workspace_label", "teamspaces", "prod_work"):
+        return site_readme_lines()
     return README_LINES if renderer_bytes_frozen() else README_LINES_NEXT
 
 
@@ -1909,7 +1934,7 @@ class Exporter:
     # ------------------------------------------------------------ task dir / ordering
     def write_task_dir(self, order):
         from sortspec import build_sortspec  # local module (custom-sort syntax)
-        lines = ["# Godcreate 目录索引", "",
+        lines = [f"# {INDEX_TITLE}", "",
                  "按 Notion 侧栏顺序（团队协作区、根页面）与正文/查询顺序（子页面、数据库记录）生成。由导出器生成（notion_kind: generated），请勿手改。", ""]
         for ts in TEAMSPACES:
             lines.append(f"## {ts}")
@@ -1929,7 +1954,7 @@ class Exporter:
                     walk(r, 0)
             lines.append("")
         fm = {"notion_kind": "generated", "generated_by": "export_obsidian.py"}
-        self.write(f"{TASK_DIR}/Godcreate 目录索引.md", self.dump_note(fm, lines), "generated")
+        self.write(f"{TASK_DIR}/{INDEX_TITLE}.md", self.dump_note(fm, lines), "generated")
         # mapping list
         mlines = ["# Notion ID ↔ 库内路径映射清单", "", "| # | Notion ID | 类型 | 团队协作区 | 库内路径 |", "| --- | --- | --- | --- | --- |"]
         for i, oid in enumerate(order, 1):

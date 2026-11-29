@@ -16,9 +16,22 @@ import shlex
 import shutil
 import sqlite3
 import stat
+import sys
 
 WORK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PROD_VAULT = "/data120/Obsidian/Godcreate"
+if os.path.dirname(os.path.abspath(__file__)) not in sys.path:  # loaded by file path
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import site_config  # noqa: E402
+
+PROD_VAULT = site_config.VAULT  # config/site.json "vault"
+PROD_WORK = site_config.PROD_WORK  # config/site.json "prod_work": only there do tools default to PROD_VAULT
+
+
+def parent_realpath(path):
+    """`path` with its parent directories resolved but not its last component: a symlinked parent (a disk
+    mounted elsewhere) is the same place, a symlink AT the path stays a different path."""
+    p = os.path.abspath(path)
+    return os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p))
 STATE = os.path.join(WORK, "state")
 REPORTS = os.path.join(WORK, "reports")
 CONFIG_DIR = os.path.join(WORK, "config")
@@ -140,7 +153,7 @@ def cli_command(tool, *arguments, work=None, vault=None):
         if root != WORK and not os.path.isfile(os.path.join(root, script)):
             script = os.path.join(WORK, script)
             args.extend(["--work", root])
-    production_defaults = root == "/data120/Obsidian/notion-obsidian" and vault and os.fspath(vault) == PROD_VAULT
+    production_defaults = root == PROD_WORK and vault and os.fspath(vault) == PROD_VAULT
     if vault and ((tool == "writeback" and not production_defaults) or
                   (tool == "refresh" and os.fspath(vault) != PROD_VAULT)):
         args.extend(["--vault", os.fspath(vault)])

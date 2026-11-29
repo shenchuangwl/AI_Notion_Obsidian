@@ -162,6 +162,10 @@ class World:
         for f in os.listdir(TOOLS):                   # refresh runs WORK/tools/*.py (WORK = their parent)
             if f.endswith(".py"):
                 shutil.copy2(os.path.join(TOOLS, f), os.path.join(self.work, "tools", f))
+        # site_config's default nmig_path is the notion-migration/ next to WORK: point it at the repository copy,
+        # so the copied tools import nmig the same way on any host
+        os.symlink(os.path.join(os.path.dirname(os.path.dirname(TOOLS)), "notion-migration"),
+                   os.path.join(self.tmp, "notion-migration"))
         self.P = refresh.Paths(self.work, self.vault)
         for d in (self.P.state, self.P.reports, self.P.staging, self.P.snapshots, self.P.logs, self.P.evidence,
                   self.P.approvals, os.path.dirname(self.P.config), os.path.join(self.work, "backup"),

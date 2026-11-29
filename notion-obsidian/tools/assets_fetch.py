@@ -18,7 +18,10 @@ import sqlite3
 import sys
 import uuid
 
-NMIG = "/data120/Obsidian/notion-migration"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ first: site_config names the nmig path
+import site_config  # noqa: E402
+
+NMIG = site_config.NMIG_PATH
 sys.path.insert(0, NMIG)
 from nmig.client import NotionAPIError  # noqa: E402
 from nmig.config import load_config  # noqa: E402

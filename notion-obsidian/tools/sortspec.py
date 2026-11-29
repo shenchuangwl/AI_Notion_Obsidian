@@ -8,14 +8,23 @@ case-sensitive and not normalised, so the exporter writes NFC names; '...' and l
 removed from names by sanitize().
 """
 
+import os
+import sys
+
+_SITE_TOOLS = os.path.dirname(os.path.abspath(__file__))
+if _SITE_TOOLS not in sys.path:  # loaded by file path / python3 -I drops the script dir
+    sys.path.insert(0, _SITE_TOOLS)
+import site_config  # noqa: E402
+
 TASK_DIR = "Notion_Obsidian"
+INDEX_NOTE = f"{site_config.WORKSPACE_LABEL} 目录索引.md"  # = export_obsidian.INDEX_TITLE + ".md"
 # WRITEBACK_SPEC 5.1a / R-122: sections for the tool folder and its generated-record folders, newest first.
 # `> a-z` = folder-level order-desc alphabetical (custom-sort 3.2.0 main.js: '>' is order-desc, 'a-z' desc = reverse
 # alphabetical; text search only), so run ids (yyyymmddThhmm-…) and plan ids list the latest on top. These change
 # sortspec.md bytes: the exporter passes task_sections=True only past the byte-frozen renderer 1.2.1
 # (export_obsidian.renderer_bytes_frozen). verify_vault C05 accepts them (test_generated_files_and_new_sections_pass).
 TASK_SECTIONS = (
-    (f"target-folder: {TASK_DIR}", "/:files. README.md", "/:files. Godcreate 目录索引.md", "/:files. 映射清单.md",
+    (f"target-folder: {TASK_DIR}", "/:files. README.md", "/:files. " + INDEX_NOTE, "/:files. 映射清单.md",
      "/:files. sortspec.md", "/folders 运行记录", "/folders 写回预览", "/folders conflicts", "%"),
     (f"target-folder: {TASK_DIR}/运行记录", "> a-z", "%"),
     (f"target-folder: {TASK_DIR}/写回预览", "> a-z", "%"),

@@ -38,11 +38,19 @@ import subprocess
 import sys
 
 WORK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ORDER = ["General", "Quantitative Investing", "x_to_notion", "Godcreate Business", "Godcreate AI工作空间"]
-SESSION = "nmig_ro_sidebar"
-START_PAGE = "https://app.notion.com/p/04c0728e322e411f8fb0cf4ee5f9f5df"  # General / Team Home
-ADD_PREFIXES = ["添加到 ", "Add a page to ", "Add page to ", "Add to "]
-OUT_OF_SCOPE_SKIP = ("最近", "Recents", "收藏", "Favorites", "即将开始的活动", "Upcoming")
+_SITE_TOOLS = os.path.dirname(os.path.abspath(__file__))
+if _SITE_TOOLS not in sys.path:  # loaded by file path / python3 -I drops the script dir
+    sys.path.insert(0, _SITE_TOOLS)
+import site_config  # noqa: E402
+
+# All of these come from config/site.json (site_config.py; defaults = the original workspace).
+ORDER = list(site_config.TEAMSPACES)  # required teamspaces, in sidebar order
+SESSION = site_config.OPENCLI_SESSION
+START_PAGE = site_config.SIDEBAR_START_URL  # any page of the workspace (default: General / Team Home)
+ADD_PREFIXES = list(site_config.UI_ADD_PREFIXES)  # Notion UI language strings (Chinese + English by default)
+SKIP_LABELS = list(site_config.UI_SKIP_LABELS)
+SECTION_LABELS = list(site_config.UI_SECTION_LABELS)
+OUT_OF_SCOPE_SKIP = tuple(site_config.UI_OUT_OF_SCOPE_SKIP)
 METHOD = ("opencli browser eval: read-only DOM read of the Notion web sidebar (role=treeitem), background window; "
           "collapsed teamspaces expanded via their own toggle and collapsed again")
 
@@ -51,11 +59,13 @@ METHOD = ("opencli browser eval: read-only DOM read of the Notion web sidebar (r
 # (aria-haspopup, e.g. "团队协作区设置与成员...", which also carries aria-expanded), "打开" and the add button
 # itself are never chosen; the search never climbs into a container that holds another teamspace's row.
 PICK_JS = r"""const ADD = %ADD%;
-const SKIP = ["团队协作区设置", "Teamspace settings", "打开", "Open", "更多", "More"];
-const SECTION = ["即将开始的活动","最近","团队协作区","私人","收藏","共享","Upcoming","Recents","Teamspaces","Private","Favorites","Shared"];
+const SKIP = %SKIP%;
+const SECTION = %SECTION%;
 function labelOf(b) { return ((b.getAttribute('aria-label') || (b.innerText || '').split('\n')[0] || '') + '').trim(); }
 function addName(el) { const lab = el.getAttribute('aria-label') || ''; const pre = ADD.find(p => lab.startsWith(p)); return pre ? lab.slice(pre.length).trim() : null; }
 function labelFits(l, name) {
+  // the header shows the teamspace name itself (site_config refuses names equal to a SKIP/SECTION label)
+  if (l && name && l.toLowerCase() === name.toLowerCase() && !ADD.some(p => l.startsWith(p))) return true;
   if (!l || SKIP.some(s => l.startsWith(s)) || ADD.some(p => l.startsWith(p)) || SECTION.includes(l)) return false;
   const a = l.toLowerCase(), n = name.toLowerCase();
   return a === n || n.startsWith(a) || a.startsWith(n);
@@ -168,7 +178,9 @@ return JSON.stringify({found: true, clicked: true, before, after: btn.getAttribu
 
 
 def _js(template, **kw):
-    s = template.replace("%PICK%", PICK_JS).replace("%ADD%", json.dumps(ADD_PREFIXES, ensure_ascii=False))
+    s = (template.replace("%PICK%", PICK_JS).replace("%ADD%", json.dumps(ADD_PREFIXES, ensure_ascii=False))
+         .replace("%SKIP%", json.dumps(SKIP_LABELS, ensure_ascii=False))
+         .replace("%SECTION%", json.dumps(SECTION_LABELS, ensure_ascii=False)))
     for k, v in kw.items():
         s = s.replace(f"%{k}%", json.dumps(v, ensure_ascii=False))
     return s
@@ -335,7 +347,7 @@ def main(argv=None):
     try:
         scan, extra, raws, actions = capture(Bridge(a.session, a.timeout), a.start_url)
     except Exception as e:  # noqa: BLE001
-        print(f"capture failed: {type(e).__name__}", file=sys.stderr)
+        print(f"capture failed: {type(e).__name__}: {str(e)[:300]}", file=sys.stderr)
         return 2
     ev, problems = parse_capture(scan, extra)
     aborted = [x for x in actions if x.get("action") == "abort"]

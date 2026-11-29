@@ -56,6 +56,7 @@ import wb_config  # noqa: E402
 import wb_locks  # noqa: E402
 import wb_scan  # noqa: E402
 import wb_state  # noqa: E402
+import site_config  # noqa: E402
 
 VAULT = wb_common.PROD_VAULT
 STATE = os.path.join(WORK, "state")
@@ -79,10 +80,10 @@ NOTE_KINDS = ("page", "row", "database", "template")
 SCAN_HOLD_SOURCES = ("scan", "export")      # recomputed every round (auto release when fixed)
 VOLATILE_PLAN_KEYS = frozenset({"ts", "at", "created_at", "generated_at", "src", "run_id", "report_dir", "plan_sha256"})
 
-FIX_STEPS_NEW_ROOT = ("在 Notion 中打开该页面 → 右上角 ••• → 连接 → 添加读连接“Godcreate”；"
+FIX_STEPS_NEW_ROOT = (f"在 Notion 中打开该页面 → 右上角 ••• → 连接 → 添加读连接“{site_config.READ_CONNECTION_NAME}”；"
                       "下一轮 refresh 会自动纳入该页面及其子页面。")
 SIDEBAR_FAIL_ALERT = 4          # consecutive failed sidebar captures (≈ 1 day of 6-hourly rounds) -> escalated notice
-FIX_STEPS_SIDEBAR = ("侧栏抓取依赖 Notion 网页界面：请确认浏览器会话 wb_dev_sidebar2 仍登录 Notion，并在终端运行 "
+FIX_STEPS_SIDEBAR = ("侧栏抓取依赖 Notion 网页界面：请确认浏览器会话 " + site_config.OPENCLI_SESSION + " 仍登录 Notion，并在终端运行 "
                      "{capture} 查看失败原因；修复前，新建的顶层页面不会被发现"
                      "（已共享的旧顶层页面照常同步）。")
 BLOCK_LIMIT_WARNING = "工作区已超出免费多成员额度：宽限期 3 天后界面与 API 均无法新建内容，请升级套餐或移除成员"
@@ -169,6 +170,20 @@ def latest_sidebar(P=None):
         if isinstance(d, dict) and d.get("order_match"):
             good.append(x)
     return good[-1] if good else None
+
+
+def check_sidebar_teamspaces(sidebar):
+    """Refuse sidebar evidence made for other teamspaces than config/site.json lists (before any Notion read)."""
+    d = read_json(sidebar, None)
+    if not isinstance(d, dict):
+        raise RuntimeError(f"no usable sidebar evidence: {sidebar} is missing or not a JSON object")
+    want = list(site_config.TEAMSPACES)
+    req = d.get("teamspace_order_required")
+    extra = sorted({str(r.get("teamspace")) for r in (d.get("roots") or []) if r.get("teamspace") not in want})
+    if (req is not None and list(req) != want) or extra:
+        raise RuntimeError(f"sidebar teamspaces differ from config/site.json: {os.path.basename(sidebar)} was made "
+                           f"for {req if req is not None else extra}, roots outside site.json: {extra or 'none'}; "
+                           f"site.json teamspaces = {want}")
 
 
 def snapshot_meta(path):
@@ -1269,6 +1284,14 @@ FAILURE_HELP = (
      "查看库外日志 logs/refresh_{run}.log；下一轮会自动重试。"),
     ("export failed", "把 Notion 快照导出为笔记时失败，本轮没有向库内写入任何笔记。",
      "查看库外日志 logs/refresh_{run}.log；下一轮会自动重试，连续失败请交给维护者。"),
+    ("token workspace mismatch", "读连接令牌（或所用的快照）属于另一个 Notion 工作区，本轮在读取或发布任何内容之前就停止了，"
+     "没有向库内写入任何笔记。",
+     "如果这是你要同步的工作区：把错误信息或库外 logs/refresh_{run}.log 中 ABORT 行括号里的工作区 ID 填进 "
+     "config/site.json 的 workspace_id（同时核对 teamspaces 等设置，见部署指南第 2 节）；否则换成本工作区的读连接令牌。"),
+    ("sidebar teamspaces differ", "侧栏证据里的团队协作区与 config/site.json 的 teamspaces 不一致（{detail}），"
+     "本轮在读取 Notion 内容之前就停止了，没有向库内写入任何笔记。",
+     "核对 config/site.json 的 teamspaces 与 Notion 侧栏（名称逐字相同、顺序一致），然后在终端运行 {capture} "
+     "重新采集侧栏；下一轮会自动使用新的证据。"),
     ("snapshot failed", "读取 Notion 内容（快照）失败，可能是网络或 Notion 接口暂时不可用。",
      "检查网络后等待下一轮自动重试（每 6 小时一次），无需操作库内文件。"),
     ("no usable sidebar evidence", "没有可用的 Notion 侧栏证据，无法确定要同步的顶层页面。", FIX_STEPS_SIDEBAR),
@@ -1604,7 +1627,7 @@ class Round:
     def publish_args(self, run_id, holds_file, overrides_file, report_dir):
         a = ["--run-id", run_id, "--vault", self.P.vault, "--state", self.P.export_db, "--report-dir", report_dir,
              "--holds", holds_file, "--overrides", overrides_file, "--wb-db", self.P.wb_db]
-        if self.P.vault != os.path.abspath(VAULT):
+        if os.path.realpath(self.P.vault) != os.path.realpath(VAULT):  # same test as publish_vault (realpath)
             a.append("--allow-other-vault")
         return a
 
@@ -1875,9 +1898,14 @@ class Round:
             meta = snapshot_meta(snap)
             if not meta.get("finished_at"):
                 raise RuntimeError(f"--use-snapshot refused: {snap} has no meta.finished_at (unfinished or not a snapshot)")
+            snap_ws = meta.get("workspace_id")
+            if snap_ws and snap_ws != site_config.WORKSPACE_ID:  # the snapshot.py guard, for a given snapshot
+                raise RuntimeError(f"snapshot failed: token workspace mismatch ({snap_ws}): the snapshot is of another "
+                                   f"workspace than config/site.json workspace_id {site_config.WORKSPACE_ID}")
             sidebar = os.path.abspath(o.sidebar) if o.sidebar else sidebar_from_snapshot(snap, os.path.join(rep, "sidebar_from_snapshot.json"))
             st.update({"sidebar": sidebar, "sidebar_fresh": None, "snapshot": snap,
                        "members": {"status": "skipped (--use-snapshot)"}})
+            check_sidebar_teamspaces(sidebar)
         else:
             snap = os.path.join(P.snapshots, f"snap_{ts}.db")
             prev = latest_complete_snapshot(P)
@@ -1888,6 +1916,7 @@ class Round:
             self._sidebar_capture_status(rc, sidebar)
             if not sidebar:
                 raise RuntimeError("no usable sidebar evidence")
+            check_sidebar_teamspaces(sidebar)
             client = None
             try:
                 client = self.client_factory(P)
@@ -1917,7 +1946,10 @@ class Round:
             args = ["--roots", roots, "--db", snap, "--workers", "4", "--rate", "2.5"]
             if o.mode == "incremental" and prev:
                 args += ["--incremental-from", prev]
-            if self.run("snapshot.py", args, timeout=6 * 3600) != 0:
+            src = self.run("snapshot.py", args, timeout=6 * 3600)
+            if src == 5:  # snapshot.EXIT_WORKSPACE_MISMATCH
+                raise RuntimeError("snapshot failed: token workspace mismatch (see config/site.json workspace_id)")
+            if src != 0:
                 raise RuntimeError("snapshot failed")
             self.run("assets_fetch.py", ["--db", snap], timeout=3600)
             st["snapshot"] = snap
@@ -2405,6 +2437,7 @@ def run_round(P, opts, runner_factory=None, client_factory=None):
         ts = datetime.datetime.now().strftime("%Y%m%dT%H%M")
         rid = opts.run_id or f"{ts}-{'T1' if opts.mode == 'incremental' else 'T2'}"
         log = open(os.path.join(P.logs, f"refresh_{rid}.log"), "a", encoding="utf-8")
+        log.write(f"{site_config.describe()}\n")
         rnd = Round(P, opts, (runner_factory or Runner)(P, log), client_factory or default_client_factory, log)
         rnd.forced_run_id = rid
         st = rnd.status
@@ -2822,7 +2855,7 @@ def main(argv=None):
 
 def _dispatch(a):
     vault = os.path.abspath(a.vault) if a.vault else VAULT
-    if vault != os.path.abspath(VAULT) and not a.allow_other_vault:
+    if wb_common.parent_realpath(vault) != wb_common.parent_realpath(VAULT) and not a.allow_other_vault:
         print(f"中止：库必须是 {VAULT}（演练副本请加 --allow-other-vault）/ ABORT: vault must be {VAULT} "
               "(use --allow-other-vault for rehearsal copies)", file=sys.stderr)
         return EXIT_FAIL
