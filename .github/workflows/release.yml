@@ -1,0 +1,186 @@
+# Release: publish a GitHub Release for a pushed version tag vX.Y.Z (or vX.Y.Z-rc.N).
+#
+# Procedure (details: python3 -I -B .github/scripts/release.py --help):
+#   1. Release PR: move the notes under "## [未发布]" in CHANGELOG.md to "## [X.Y.Z] - YYYY-MM-DD"; merge it.
+#   2. git fetch origin && git tag -a vX.Y.Z -m vX.Y.Z origin/main && git push origin vX.Y.Z   (one tag per push)
+# This workflow then checks the tag (semantic version, commit on main, a CHANGELOG section, no release yet), runs CI
+# including the complete offline suite, builds the bundle and the notes, checks again that the tag has not moved,
+# decides "Latest" against the releases published at that moment and creates the release (author:
+# github-actions[bot]). It never edits or deletes an existing release.
+# On failure: "Re-run failed jobs" only helps with transient problems (it reuses the same commit). If no release was
+# created, fix the cause, then delete the unreleased tag and tag main again, or use the next patch version. A tag
+# whose release is published is never moved or deleted.
+# "Run workflow" is a rehearsal for a version on the chosen branch: CHANGELOG check (missing notes only warn), CI,
+# build and the publish preflight, without the main-branch and tag checks and without releasing.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to rehearse, e.g. 1.2.0 (CHANGELOG check, CI, build and preflight; nothing is published)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check tag and changelog
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+      notes_ready: ${{ steps.check.outputs.notes_ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # all branches and tags: the tagged commit must be on main
+          persist-credentials: false
+      - id: check
+        name: Check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$EVENT" = push ]; then
+            tag=$REF_NAME
+            retag="没有创建 Release，重跑也会失败（no release was created; a re-run fails again）：修好并合并到 main 后，"
+            retag+="删除这个标签再给 main 重新打（git push origin :refs/tags/$tag），或改用下一个修订号"
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::标签 $tag 指向的提交不在 main 上（the tagged commit is not on main）。$retag"
+              exit 1
+            fi
+            if ! python3 -I -B .github/scripts/release.py check --tag "$tag" --github-output "$GITHUB_OUTPUT"; then
+              echo "::error::$retag"
+              exit 1
+            fi
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              echo "::error::$tag 已经有发布的 Release，没有做任何改动（a published release exists）"
+              exit 1
+            fi
+          else
+            tag="v${INPUT_VERSION#v}"
+            if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+              echo "::error::标签 $tag 已经存在，不能再预演（the tag exists already）"
+              exit 1
+            fi
+            python3 -I -B .github/scripts/release.py check --tag "$tag" --rehearsal --github-output "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    name: CI
+    needs: check
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build bundle and notes
+    needs: [check, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          python3 -I -B .github/scripts/release.py build "$TAG" --ref "$GITHUB_SHA" --output-dir dist
+          rehearsal=()
+          if [ "$EVENT" != push ]; then rehearsal=(--rehearsal); fi
+          python3 -I -B .github/scripts/release.py notes "$TAG" "${rehearsal[@]}" --output release-notes.md
+          { echo "## $TAG"; echo; cat release-notes.md; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ needs.check.outputs.tag }}
+          path: |
+            dist/
+            release-notes.md
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    # Runs for rehearsals as well: the download, checksum and existing-release checks are exercised there too.
+    name: ${{ github.event_name == 'push' && 'Publish GitHub Release' || 'Publish preflight (rehearsal)' }}
+    needs: [check, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the release and upload its assets
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ needs.check.outputs.tag }}
+      - name: Preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          test -s release-notes.md
+          ls -l dist
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::$TAG 已有 Release 或草稿，没有做任何改动（a release or draft exists; delete a stale draft by hand）"
+            exit 1
+          fi
+          if [ "$EVENT" = push ]; then
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+            if [ "$sha" != "$GITHUB_SHA" ]; then
+              echo "::error::标签 $TAG 已移到 $sha，不再是构建用的 $GITHUB_SHA（the tag moved）：不发布"
+              exit 1
+            fi
+          fi
+      - name: Create the release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+        run: |
+          # "Latest" only for a final version newer than the release that is Latest right now (decided here, not at
+          # the start of the run: another tag may have been released meanwhile). GitHub never marks pre-releases.
+          latest=false
+          if [ "$PRERELEASE" != true ]; then
+            current=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2> /dev/null || true)
+            newest=$(printf '%s\n' "${current#v}" "${TAG#v}" | sed '/^$/d' | sort -V | tail -n 1)
+            if [ "$newest" = "${TAG#v}" ]; then latest=true; fi
+          fi
+          flags=(--latest="$latest")
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
+            --notes-file release-notes.md "${flags[@]}" dist/*
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets \
+            --jq '.url, (.assets[] | "\(.name)  \(.digest)")' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Rehearsal result
+        if: github.event_name != 'push'
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+          NOTES_READY: ${{ needs.check.outputs.notes_ready }}
+        run: |
+          {
+            echo "预演 $TAG：gh release create 之前的各步都已通过，没有发布任何内容（rehearsal passed; nothing published）。"
+            if [ "$NOTES_READY" != true ]; then
+              echo "注意：CHANGELOG.md 还没有这一版的小节，现在推送 $TAG 会在 check 一步停下（notes missing）。"
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"

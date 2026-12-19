@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+dist/
 # local run data and environment-specific files (never commit)
 *.env
 .env*

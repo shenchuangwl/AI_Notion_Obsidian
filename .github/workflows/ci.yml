@@ -1,0 +1,86 @@
+# CI: the release tooling and the complete offline test suite.
+# Runs on pushes to main and on pull requests; release.yml calls it as the test gate before a release.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # The "ci-" prefix keeps this group apart from the caller's when release.yml calls this workflow.
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release-tooling:
+    name: Release tooling
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Unit tests of .github/scripts
+        run: python3 -I -B -m unittest discover -s .github/scripts/tests -v
+      - name: Check CHANGELOG.md
+        run: python3 -I -B .github/scripts/release.py check
+      - name: Build a test bundle
+        run: python3 -I -B .github/scripts/release.py build v0.0.0-ci --output-dir "$RUNNER_TEMP/dist"
+
+  offline-tests:
+    # The documented procedure (developer guide 4.1) on the production platform: Ubuntu 24.04, the system
+    # Python 3.12 and the Ubuntu packages of the dependencies (方式 A).
+    name: Offline test suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # test_site_config compares the defaults with commit 3da57e5
+          persist-credentials: false
+      - name: Install the dependencies (Ubuntu packages)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            python3-requests python3-yaml python3-markdown-it python3-pexpect
+          /usr/bin/python3 -I -B -c '
+          import importlib
+          for name in ("requests", "yaml", "markdown_it", "pexpect"):
+              m = importlib.import_module(name)
+              print(name, getattr(m, "__version__", "?"), m.__file__)
+              assert m.__file__.startswith("/usr/lib/python3/dist-packages/"), "not the Ubuntu package"
+          '
+      - name: Put node on the documented PATH
+        # The sidebar page-script tests need node; the image keeps it in /usr/local/bin, outside PATH=/usr/bin:/bin.
+        run: |
+          [ -e /usr/bin/node ] || sudo ln -s "$(command -v node)" /usr/bin/node
+          /usr/bin/node --version
+      - name: Fixtures
+        run: |
+          mkdir -p notion-obsidian/state notion-obsidian/config
+          cp examples/writeback.example.json notion-obsidian/config/writeback.json
+      - name: Run the suite
+        run: |
+          T=$(mktemp -d) && mkdir -p "$T/home" "$T/tmp"
+          env -i PATH=/usr/bin:/bin HOME="$T/home" TMPDIR="$T/tmp" LANG=C.UTF-8 \
+            /usr/bin/python3 -I -B .github/scripts/run_tests.py
+      - name: Specification consistency (developer guide 4.4)
+        # The two spec checks that the suite skips in the repository, run the documented way in a copy.
+        run: |
+          T=$(mktemp -d) && cp -a . "$T/repo" && mkdir -p "$T/repo/notion-obsidian/docs" "$T/home" "$T/tmp"
+          cp docs/design/SPEC.md docs/design/WRITEBACK_SPEC.md "$T/repo/notion-obsidian/docs/"
+          cd "$T/repo"
+          env -i PATH=/usr/bin:/bin HOME="$T/home" TMPDIR="$T/tmp" LANG=C.UTF-8 \
+            /usr/bin/python3 -I -B -m unittest discover -s notion-obsidian/tools/tests -p test_docs_consistency.py -v \
+            2>&1 | tee "$T/spec.log"
+          grep -q '^test_adoption_publish_rule_is_l16 .* ok$' "$T/spec.log"
+          grep -q '^test_sortspec_statement_matches_generator .* ok$' "$T/spec.log"
