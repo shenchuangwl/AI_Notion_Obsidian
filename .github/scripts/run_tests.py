@@ -67,10 +67,11 @@ def iter_tests(suite):
             yield item
 
 
-def skip_external(suite, root: Path = ROOT, rule: tuple[str, str, str] = EXTERNAL_INPUT) -> bool:
+def skip_external(suite, root: Path | None = None, rule: tuple[str, str, str] = EXTERNAL_INPUT) -> bool:
     """Mark the rule's test as skipped while its input file is absent; True if it was marked.
 
     The test must be found exactly once, so the rule cannot silently stop matching after a rename."""
+    root = ROOT if root is None else root
     test_id, path, reason = rule
     found = [t for t in iter_tests(suite) if t.id() == test_id]
     if len(found) != 1:
@@ -84,7 +85,10 @@ def skip_external(suite, root: Path = ROOT, rule: tuple[str, str, str] = EXTERNA
     return True
 
 
-def environment_problems(env=os.environ, work: Path = WORK, root: Path = ROOT) -> list[str]:
+def environment_problems(env=None, work: Path | None = None, root: Path | None = None) -> list[str]:
+    env = os.environ if env is None else env
+    work = WORK if work is None else work  # looked up at call time, not when the function is defined
+    root = ROOT if root is None else root
     problems = []
     agent = sorted(k for k in env if k in AGENT_ENV_VARS or k.startswith(AGENT_ENV_PREFIXES))
     if agent:
